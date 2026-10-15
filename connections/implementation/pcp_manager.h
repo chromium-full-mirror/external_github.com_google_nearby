@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/strings/string_view.h"
 #include "connections/advertising_options.h"
@@ -93,6 +94,8 @@ class PcpManager {
   Status AcceptConnection(ClientProxy* client, const std::string& endpoint_id,
                           PayloadListener payload_listener);
   Status RejectConnection(ClientProxy* client, const std::string& endpoint_id);
+
+  void CancelPendingConnections(ClientProxy* absl_nonnull client);
 
   Status UpdateAdvertisingOptions(
       ClientProxy* client, absl::string_view service_id,

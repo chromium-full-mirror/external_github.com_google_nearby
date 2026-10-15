@@ -37,6 +37,7 @@
 #include "connections/implementation/mediums/mediums.h"
 #include "connections/implementation/mock_device.h"
 #include "connections/implementation/simulation_user.h"
+#include "connections/listeners.h"
 #include "connections/medium_selector.h"
 #include "connections/out_of_band_connection_metadata.h"
 #include "connections/status.h"
@@ -457,6 +458,103 @@ TEST_F(PcpManagerTest,
   EXPECT_FALSE(client_bt.IsDiscovering());
   EXPECT_FALSE(
       mediums_b.GetBluetoothClassic().IsDiscovering(kBluetoothServiceId));
+}
+
+TEST_F(PcpManagerTest, CancelPendingConnectionsCancelsPending) {
+  env_.Start();
+  absl::Cleanup stop_env = [this]() { env_.Stop(); };
+
+  absl::Notification discovered;
+  absl::Notification initiated_a;
+  absl::Notification initiated_b;
+  std::string endpoint_id;
+
+  ClientProxy client_a;
+  ClientProxy client_b;
+  Mediums mediums_a;
+  EndpointChannelManager ecm_a;
+  EndpointManager em_a(&ecm_a);
+  BwuManager bwu_a(mediums_a, em_a, ecm_a, {}, {});
+  InjectedBluetoothDeviceStore ibds_a;
+  PcpManager pcp_manager_a(mediums_a, ecm_a, em_a, bwu_a, ibds_a);
+  absl::Cleanup stop_a = [&]() {
+    pcp_manager_a.StopAdvertising(&client_a);
+    pcp_manager_a.DisconnectFromEndpointManager();
+    bwu_a.Shutdown();
+  };
+
+  Mediums mediums_b;
+  EndpointChannelManager ecm_b;
+  EndpointManager em_b(&ecm_b);
+  BwuManager bwu_b(mediums_b, em_b, ecm_b, {}, {});
+  InjectedBluetoothDeviceStore ibds_b;
+  PcpManager pcp_manager_b(mediums_b, ecm_b, em_b, bwu_b, ibds_b);
+  absl::Cleanup stop_b = [&]() {
+    pcp_manager_b.StopDiscovery(&client_b);
+    pcp_manager_b.DisconnectFromEndpointManager();
+    bwu_b.Shutdown();
+  };
+
+  const BooleanMediumSelector ble_only{.ble = true};
+  AdvertisingOptions adv_options{{Strategy::kP2pCluster, ble_only}};
+  DiscoveryOptions disc_options{{Strategy::kP2pCluster, ble_only}};
+  ConnectionOptions conn_options{{Strategy::kP2pCluster, ble_only}};
+
+  ASSERT_EQ(pcp_manager_a.StartAdvertising(
+                &client_a, kServiceId, adv_options,
+                {
+                    .endpoint_info = ByteArray(kDeviceA),
+                    .listener = {
+                        .initiated_cb = [&initiated_a](
+                                            const std::string&,
+                                            const ConnectionResponseInfo&) {
+                          if (!initiated_a.HasBeenNotified()) {
+                            initiated_a.Notify();
+                          }
+                        },
+                    },
+                }),
+            Status{Status::kSuccess});
+
+  ASSERT_EQ(
+      pcp_manager_b.StartDiscovery(
+          &client_b, kServiceId, disc_options,
+          {
+              .endpoint_found_cb = [&](const std::string& id, const ByteArray&,
+                                       const std::string&) {
+                if (!discovered.HasBeenNotified()) {
+                  endpoint_id = id;
+                  discovered.Notify();
+                }
+              },
+          }),
+      Status{Status::kSuccess});
+  ASSERT_TRUE(discovered.WaitForNotificationWithTimeout(absl::Seconds(5)));
+
+  client_b.AddCancellationFlag(endpoint_id);
+  ASSERT_EQ(pcp_manager_b.RequestConnection(
+                &client_b, endpoint_id,
+                {
+                    .endpoint_info = ByteArray(kDeviceB),
+                    .listener = {
+                        .initiated_cb = [&initiated_b](
+                                            const std::string&,
+                                            const ConnectionResponseInfo&) {
+                          if (!initiated_b.HasBeenNotified()) {
+                            initiated_b.Notify();
+                          }
+                        },
+                    },
+                },
+                conn_options),
+            Status{Status::kSuccess});
+  ASSERT_TRUE(initiated_a.WaitForNotificationWithTimeout(absl::Seconds(5)));
+  ASSERT_TRUE(initiated_b.WaitForNotificationWithTimeout(absl::Seconds(5)));
+
+  // Active delegation cancels client_b's pending connection across handlers_.
+  pcp_manager_b.CancelPendingConnections(&client_b);
+  EXPECT_EQ(pcp_manager_b.AcceptConnection(&client_b, endpoint_id, {}),
+            Status{Status::kEndpointUnknown});
 }
 
 }  // namespace

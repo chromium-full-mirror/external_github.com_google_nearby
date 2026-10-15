@@ -59,6 +59,14 @@ class ServiceController {
   // controller are affected.
   virtual void Stop() = 0;
 
+  // Tears down all active state for `client` (stops advertising, discovery,
+  // and incoming connection listening, cancels pending handshakes and alarms,
+  // disconnects endpoints, flushes queued EndpointManager tasks, and shuts
+  // down BwuManager executors). Should only be called from
+  // ServiceControllerRouter::StopAllEndpoints(). No-op if `client` is nullptr
+  // or the controller is stopped.
+  virtual void FinishClientSession(ClientProxy* client) = 0;
+
   // Shuts down executors in the BwuManager. After that no tasks should be
   // running on or posted to BwuManager.
   virtual void ShutdownBwuManagerExecutors() = 0;

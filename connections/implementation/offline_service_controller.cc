@@ -227,6 +227,36 @@ void OfflineServiceController::SetCustomSavePath(ClientProxy* client,
   payload_manager_.SetCustomSavePath(client, path);
 }
 
+void OfflineServiceController::FinishClientSession(ClientProxy* client) {
+  if (stop_ || client == nullptr) return;
+  LOG(INFO) << "Client " << client->GetClientId()
+            << " finishing client session.";
+  // Stop any advertising, discovery, and incoming listening that may be
+  // underway due to this client, then cancel any pending handshakes and
+  // delayed-close alarms before disconnecting.
+  StopAdvertising(client);
+  StopDiscovery(client);
+  if (client->IsListeningForIncomingConnections()) {
+    StopListeningForIncomingConnections(client);
+  }
+  pcp_manager_.CancelPendingConnections(client);
+
+  // Disconnect from all the connected endpoints tied to this ClientProxy.
+  for (const auto& endpoint_id : client->GetPendingConnectedEndpoints()) {
+    DisconnectFromEndpoint(client, endpoint_id);
+  }
+  for (const auto& endpoint_id : client->GetConnectedEndpoints()) {
+    DisconnectFromEndpoint(client, endpoint_id);
+  }
+
+  // Drain any asynchronous EndpointManager tasks (e.g. DiscardEndpoint posted
+  // by rejected connections or exiting reader/keep-alive loops) before
+  // resetting or destroying `client`.
+  endpoint_manager_.Flush();
+
+  ShutdownBwuManagerExecutors();
+}
+
 void OfflineServiceController::ShutdownBwuManagerExecutors() {
   LOG(INFO) << "Shutting down BwuManager executors.";
   bwu_manager_.ShutdownExecutors();

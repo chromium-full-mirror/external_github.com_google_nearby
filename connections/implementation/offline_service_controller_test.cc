@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "connections/implementation/offline_service_controller.h"
+
 #include <array>
 #include <cstddef>
 #include <string>
@@ -24,7 +26,10 @@
 #include "absl/synchronization/notification.h"
 #include "absl/time/time.h"
 #include "connections/advertising_options.h"
+#include "connections/connection_options.h"
 #include "connections/discovery_options.h"
+#include "connections/implementation/bwu_manager.h"
+#include "connections/implementation/client_proxy.h"
 #include "connections/implementation/flags/nearby_connections_feature_flags.h"
 #include "connections/implementation/mock_device.h"
 #include "connections/implementation/offline_simulation_user.h"
@@ -630,6 +635,124 @@ TEST_F(OfflineServiceControllerTest, InjectEndpoint) {
           .remote_bluetooth_mac_address = ByteArray(kFakeMacAddress),
       });
   user_a.Stop();
+  env_.Stop();
+}
+
+TEST_F(OfflineServiceControllerTest, FinishClientSession) {
+  env_.Start();
+  absl::Notification discovered;
+  absl::Notification initiated_a;
+  absl::Notification initiated_b;
+  std::string endpoint_id;
+
+  ClientProxy client_a;
+  ClientProxy client_b;
+  OfflineServiceController controller_a(BwuManager::Config{});
+  OfflineServiceController controller_b(BwuManager::Config{});
+
+  const BooleanMediumSelector ble_only{.ble = true};
+  AdvertisingOptions adv_options{{Strategy::kP2pCluster, ble_only}};
+  DiscoveryOptions disc_options{{Strategy::kP2pCluster, ble_only}};
+  ConnectionOptions conn_options{{Strategy::kP2pCluster, ble_only}};
+
+  EXPECT_THAT(controller_a.StartAdvertising(
+                  &client_a, std::string(kServiceId), adv_options,
+                  {
+                      .endpoint_info = ByteArray(std::string(kDeviceA)),
+                      .listener = {
+                          .initiated_cb = [&initiated_a](
+                                              const std::string&,
+                                              const ConnectionResponseInfo&) {
+                            if (!initiated_a.HasBeenNotified()) {
+                              initiated_a.Notify();
+                            }
+                          },
+                      },
+                  }),
+              Eq(Status{Status::kSuccess}));
+  EXPECT_THAT(
+      controller_b.StartDiscovery(
+          &client_b, std::string(kServiceId), disc_options,
+          {
+              .endpoint_found_cb = [&](const std::string& id, const ByteArray&,
+                                       const std::string&) {
+                if (!discovered.HasBeenNotified()) {
+                  endpoint_id = id;
+                  discovered.Notify();
+                }
+              },
+          }),
+      Eq(Status{Status::kSuccess}));
+  ASSERT_TRUE(discovered.WaitForNotificationWithTimeout(kLongTimeout));
+
+  client_b.AddCancellationFlag(endpoint_id);
+  EXPECT_THAT(controller_b.RequestConnection(
+                  &client_b, endpoint_id,
+                  {
+                      .endpoint_info = ByteArray(std::string(kDeviceB)),
+                      .listener = {
+                          .initiated_cb = [&initiated_b](
+                                              const std::string&,
+                                              const ConnectionResponseInfo&) {
+                            if (!initiated_b.HasBeenNotified()) {
+                              initiated_b.Notify();
+                            }
+                          },
+                      },
+                  },
+                  conn_options),
+              Eq(Status{Status::kSuccess}));
+  ASSERT_TRUE(initiated_a.WaitForNotificationWithTimeout(kLongTimeout));
+  ASSERT_TRUE(initiated_b.WaitForNotificationWithTimeout(kLongTimeout));
+
+  // Guard: nullptr must be a safe no-op while active.
+  controller_b.FinishClientSession(nullptr);
+  EXPECT_TRUE(client_b.IsDiscovering());
+
+  // Active teardown: stops discovery, cancels pending connections, disconnects
+  // pending/connected endpoints, flushes EndpointManager, and shuts down BWU
+  // executors.
+  controller_b.FinishClientSession(&client_b);
+  EXPECT_FALSE(client_b.IsDiscovering());
+  EXPECT_THAT(controller_b.AcceptConnection(&client_b, endpoint_id, {}),
+              Eq(Status{Status::kEndpointUnknown}));
+  EXPECT_TRUE(client_b.GetPendingConnectedEndpoints().empty());
+  EXPECT_TRUE(client_b.GetConnectedEndpoints().empty());
+
+  controller_a.FinishClientSession(&client_a);
+  EXPECT_FALSE(client_a.IsAdvertising());
+
+  // Post-Stop() guards: must be safe no-ops after Stop().
+  controller_b.Stop();
+  controller_b.FinishClientSession(nullptr);
+  controller_b.FinishClientSession(&client_b);
+
+  controller_a.Stop();
+  env_.Stop();
+}
+
+TEST_F(OfflineServiceControllerTest,
+       FinishClientSessionStopsListeningForIncomingConnections) {
+  env_.Start();
+  ClientProxy client;
+  OfflineServiceController controller(BwuManager::Config{});
+  v3::ConnectionListeningOptions options{
+      .strategy = Strategy::kP2pCluster,
+      .enable_ble_listening = false,
+      .enable_bluetooth_listening = true,
+      .enable_wlan_listening = false,
+      .enable_wifi_aware_listening = false,
+  };
+
+  auto [status, _] = controller.StartListeningForIncomingConnections(
+      &client, std::string(kServiceId), v3::ConnectionListener{}, options);
+  ASSERT_THAT(status, Eq(Status{Status::kSuccess}));
+  EXPECT_TRUE(client.IsListeningForIncomingConnections());
+
+  controller.FinishClientSession(&client);
+  EXPECT_FALSE(client.IsListeningForIncomingConnections());
+
+  controller.Stop();
   env_.Stop();
 }
 

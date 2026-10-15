@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/strings/string_view.h"
 #include "connections/advertising_options.h"
 #include "connections/connection_options.h"
@@ -201,6 +202,13 @@ Status PcpManager::RejectConnection(ClientProxy* client,
   }
 
   return current_->RejectConnection(client, endpoint_id);
+}
+
+void PcpManager::CancelPendingConnections(ClientProxy* absl_nonnull client) {
+  for (auto& item : handlers_) {
+    if (!item.second) continue;
+    item.second->CancelPendingConnections(client);
+  }
 }
 
 Status PcpManager::UpdateAdvertisingOptions(

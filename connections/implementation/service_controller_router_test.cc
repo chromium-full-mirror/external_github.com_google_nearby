@@ -1382,10 +1382,7 @@ TEST_F(ServiceControllerRouterTest, StopAllEndpointsCalled) {
                                 "token");
   client_.OnConnectionAccepted(kRemoteEndpointId);
 
-  EXPECT_CALL(*mock_, DisconnectFromEndpoint).Times(1);
-  EXPECT_CALL(*mock_, StopAdvertising).Times(1);
-  EXPECT_CALL(*mock_, StopDiscovery).Times(1);
-  EXPECT_CALL(*mock_, ShutdownBwuManagerExecutors).Times(1);
+  EXPECT_CALL(*mock_, FinishClientSession(&client_)).Times(1);
 
   {
     absl::MutexLock lock(mutex_);

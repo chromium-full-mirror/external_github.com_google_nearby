@@ -168,6 +168,16 @@ class EndpointManager {
                        DisconnectionReason reason)
       ABSL_LOCKS_EXCLUDED(frame_processors_lock_, mutex_);
 
+  // Blocks until all tasks previously queued onto EndpointManager's serial
+  // executor (such as asynchronous DiscardEndpoint calls) and any trailing
+  // worker-exit DiscardEndpoint tasks enqueued by exiting reader/keep-alive
+  // threads have completed. Returns immediately if EndpointManager is already
+  // shutting down.
+  //
+  // Must not be called from EndpointManager's serial_executor_ or from a
+  // FrameProcessor callback (to avoid self-deadlock).
+  void Flush() ABSL_LOCKS_EXCLUDED(mutex_);
+
  protected:
   // For unit tests only to control executing tasks on the executor.
   EndpointManager(EndpointChannelManager* manager,
