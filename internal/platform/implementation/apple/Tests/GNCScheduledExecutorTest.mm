@@ -110,44 +110,52 @@ using ::nearby::api::ScheduledExecutor;
 }
 
 // Verifies that calling Shutdown before a scheduled task's delay expires prevents the task from
-// executing.
+// executing and releases its captured state immediately.
 - (void)testShutdownToFailExistingTask {
   std::unique_ptr<ScheduledExecutor> executor([self executor]);
   XCTestExpectation *notExecuted = [self expectationWithDescription:@"task should not run"];
   notExecuted.inverted = YES;
 
+  auto token = std::make_shared<int>(1);
+  std::weak_ptr<int> weakToken = token;
   const NSTimeInterval delay = 0.1;
   executor->Schedule(
-      [self, notExecuted]() {
-        self.counter++;
+      [self, notExecuted, token = std::move(token)]() {
+        self.counter += *token;
         [notExecuted fulfill];
       },
       absl::Seconds(delay));
+  XCTAssertFalse(weakToken.expired());
 
   executor->Shutdown();
 
+  XCTAssertTrue(weakToken.expired());
   [self waitForExpectationsWithTimeout:delay * 1.5 handler:nil];
   XCTAssertEqual(self.counter, 0);
 }
 
 // Verifies that canceling a scheduled runnable before its delay expires prevents it from
-// executing.
+// executing and releases its captured state immediately.
 - (void)testCancelable {
   std::unique_ptr<ScheduledExecutor> executor([self executor]);
   XCTestExpectation *notExecuted =
       [self expectationWithDescription:@"canceled task should not run"];
   notExecuted.inverted = YES;
 
+  auto token = std::make_shared<int>(1);
+  std::weak_ptr<int> weakToken = token;
   const NSTimeInterval delay = 0.1;
   auto cancelable = executor->Schedule(
-      [self, notExecuted]() {
-        self.counter++;
+      [self, notExecuted, token = std::move(token)]() {
+        self.counter += *token;
         [notExecuted fulfill];
       },
       absl::Seconds(delay));
   XCTAssert(cancelable.get() != nullptr);
+  XCTAssertFalse(weakToken.expired());
 
   XCTAssertTrue(cancelable->Cancel());
+  XCTAssertTrue(weakToken.expired());
 
   [self waitForExpectationsWithTimeout:delay * 1.5 handler:nil];
   XCTAssertEqual(self.counter, 0);
