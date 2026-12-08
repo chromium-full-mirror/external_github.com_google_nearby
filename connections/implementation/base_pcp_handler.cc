@@ -1144,7 +1144,8 @@ Status BasePcpHandler::RequestConnection(
                   << endpoint_id;
         // Next, we'll set up encryption. When it's done, our future will return
         // and RequestConnection() will finish.
-        encryption_runner_.StartClient(client, endpoint_id, endpoint_channel,
+        encryption_runner_.StartClient(client->GetClientId(), endpoint_id,
+                                       endpoint_channel,
                                        GetResultListener(endpoint_channel));
       });
   LOG(INFO) << "Waiting for connection to complete: endpoint_id="
@@ -1310,7 +1311,7 @@ Status BasePcpHandler::RequestConnectionV3(
         // When it's done, our future will return and RequestConnectionV3()
         // will finish.
         encryption_runner_.StartClient(
-            client, endpoint_id, endpoint_channel,
+            client->GetClientId(), endpoint_id, endpoint_channel,
             GetResultListenerV3(*(client->GetLocalDeviceProvider()),
                                 remote_device, endpoint_channel));
       });
@@ -2313,9 +2314,9 @@ Exception BasePcpHandler::OnIncomingConnection(
   std::shared_ptr<EndpointChannel> endpoint_channel = it->second.channel;
 
   // Next, we'll set up encryption.
-  encryption_runner_.StartServer(client, connection_request.endpoint_id(),
-                                 endpoint_channel,
-                                 GetResultListener(endpoint_channel));
+  encryption_runner_.StartServer(
+      client->GetClientId(), connection_request.endpoint_id(), endpoint_channel,
+      GetResultListener(endpoint_channel));
   return {Exception::kSuccess};
 }
 
