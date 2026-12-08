@@ -31,6 +31,7 @@
 #include "location/nearby/sharing/lib/rpc/sharing_rpc_client.h"
 #include "location/nearby/sharing/lib/sync/sync_manager.h"
 #include "absl/base/nullability.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/any_invocable.h"
@@ -41,7 +42,6 @@
 #include "internal/platform/clock.h"
 #include "internal/platform/implementation/device_info.h"
 #include "internal/platform/single_thread_executor.h"
-#include "internal/platform/thread_checker.h"
 #include "internal/platform/thread_timer.h"
 #include "proto/sharing_enums.pb.h"
 #include "sharing/advertisement.h"
@@ -107,8 +107,7 @@ class NearbySharingServiceImpl
  public:
   NearbySharingServiceImpl(
       absl_nonnull std::unique_ptr<nearby::SingleThreadExecutor> service_thread,
-      Context* context,
-      nearby::sharing::api::SharingPlatform& sharing_platform,
+      Context* context, nearby::sharing::api::SharingPlatform& sharing_platform,
       nearby::sharing::api::IdentityRpcClient* absl_nonnull
           nearby_identity_client,
       std::unique_ptr<NearbyConnectionsManager> nearby_connections_manager,
@@ -222,8 +221,7 @@ class NearbySharingServiceImpl
   // Handle the state changes of screen lock.
   void OnLockStateChanged(bool locked);
 
-  void OnSuspendResumeEvent(
-      nearby::api::DeviceInfo::SuspendResumeEvent event);
+  void OnSuspendResumeEvent(nearby::api::DeviceInfo::SuspendResumeEvent event);
 
   // Handle the state changes of bluetooth adapter.
   void AdapterPresentChanged(sharing::api::BluetoothAdapter* adapter,
@@ -339,8 +337,7 @@ class NearbySharingServiceImpl
   CreateOutgoingFrameReadCallback(int64_t share_target_id);
 
   void OnIncomingSessionFrameRead(
-      int64_t share_target_id,
-      bool is_timeout,
+      int64_t share_target_id, bool is_timeout,
       std::optional<nearby::sharing::service::proto::V1Frame> frame);
   void OnReceivedIntroduction(
       IncomingShareSession& session,
@@ -418,7 +415,8 @@ class NearbySharingServiceImpl
   // Send initial adapter state to observer for each supported adapter.
   void SendInitialAdapterState(NearbySharingService::Observer* observer);
 
-  bool OutgoingSessionAccept(OutgoingShareSession& session);
+  bool OutgoingSessionAccept(OutgoingShareSession& session)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(*service_thread_);
   std::vector<std::string> GetCertIdsForSyncBinding();
   // Called when InitiateBinding rpc returns.
   void OnInitiateSyncBindingResponse(
@@ -438,7 +436,6 @@ class NearbySharingServiceImpl
 
   // Used to run nearby sharing service APIs.
   const absl_nonnull std::unique_ptr<SingleThreadExecutor> service_thread_;
-  ThreadChecker thread_checker_;
   Context* const context_;
   nearby::api::DeviceInfo& device_info_;
   nearby::sharing::api::PreferenceManager& preference_manager_;
